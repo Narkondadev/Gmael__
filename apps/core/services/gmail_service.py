@@ -76,20 +76,25 @@ def fetch_live_emails(inbox, limit=20, domain=None):
                     content_disposition = str(part.get("Content-Disposition"))
 
                     if "attachment" not in content_disposition:
+                        payload = part.get_payload(decode=True)
+                        if not payload:
+                            continue
+                        charset = part.get_content_charset() or "utf-8"
                         if content_type == "text/plain" and not body_text:
-                            body_text = part.get_payload(decode=True).decode(errors='ignore')
+                            body_text = payload.decode(charset, errors='ignore')
                         elif content_type == "text/html" and not html_text:
-                            html_text = part.get_payload(decode=True).decode(errors='ignore')
+                            html_text = payload.decode(charset, errors='ignore')
             else:
                 content_type = msg.get_content_type()
                 payload = msg.get_payload(decode=True)
                 if payload:
+                    charset = msg.get_content_charset() or "utf-8"
                     if content_type == "text/plain":
-                        body_text = payload.decode(errors='ignore')
+                        body_text = payload.decode(charset, errors='ignore')
                     elif content_type == "text/html":
-                        html_text = payload.decode(errors='ignore')
+                        html_text = payload.decode(charset, errors='ignore')
 
-            # Fallback to HTML if text/plain is missing or empty
+            # Prepare plain text for search & plain-text fallback
             final_body = body_text.strip()
             if not final_body and html_text:
                 # Clean HTML tags to reveal plain text & 6-digit OTP codes
@@ -98,6 +103,12 @@ def fetch_live_emails(inbox, limit=20, domain=None):
                 clean_text = re.sub(r'<[^>]+>', ' ', clean_text)
                 clean_text = re.sub(r'\s+', ' ', clean_text).strip()
                 final_body = clean_text
+
+            # Prepare safe HTML body with <base target="_blank"> so links/buttons open in a new tab
+            safe_html = ""
+            if html_text:
+                safe_html = re.sub(r'<script[^>]*>[\s\S]*?</script>', '', html_text, flags=re.IGNORECASE)
+                safe_html = '<base target="_blank">' + safe_html
 
             # If a target domain was specified, verify that this email matches the target (sender/recipient/body/subject)
             if domain:
@@ -111,7 +122,8 @@ def fetch_live_emails(inbox, limit=20, domain=None):
                 'subject': subject,
                 'sender': sender,
                 'date': date,
-                'body': final_body[:1000], # preview snippet
+                'body': final_body,
+                'html_body': safe_html,
             })
 
             if len(emails_data) >= limit:
